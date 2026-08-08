@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+#
+# printstream — one-button start/stop for the Bambu printer camera wall.
+#
+#   ./printstream setup      one-time: download the go2rtc binary into ./bin
+#   ./printstream discover   find Bambu printers on the current subnet
+#   ./printstream start      start streaming, print the wall URL
+#   ./printstream stop       stop streaming (use this overnight)
+#   ./printstream status     is it running, and are the printers online
+#   ./printstream restart
+#
+set -uo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+
+GO2RTC_VERSION="${GO2RTC_VERSION:-v1.9.14}"
+BIN="./bin/go2rtc"
+CONFIG="go2rtc.yaml"
+PIDFILE=".printstream.pid"
+LOGFILE="logs/go2rtc.log"
+PORT=1984
+
+bold=$'\033[1m'; dim=$'\033[2m'; red=$'\033[31m'; green=$'\033[32m'; yellow=$'\033[33m'; reset=$'\033[0m'
+
+info()  { printf '%s\n' "$*"; }
+ok()    { printf '%s✓%s %s\n' "$green" "$reset" "$*"; }
+warn()  { printf '%s!%s %s\n' "$yellow" "$reset" "$*"; }
+die()   { printf '%s✗%s %s\n' "$red" "$reset" "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- helpers
+
+# The network interface carrying the default route, e.g. "en0".
+default_iface() {
+  route -n get default 2>/dev/null | awk '/interface:/{print $2; exit}'
+}
+
+# This machine's IP on that interface.
+local_ip() {
+  local iface; iface=$(default_iface)
+  [ -n "$iface" ] && ipconfig getifaddr "$iface" 2>/dev/null
+}
+
+is_running() {
+  [ -f "$PIDFILE" ] || return 1
+  local pid; pid=$(cat "$PIDFILE" 2>/dev/null)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+require_binary() {
+  [ -x "$BIN" ] || die "go2rtc not installed. Run: ./printstream setup"
+}
+
+require_config() {
+  [ -f "$CONFIG" ] || die "$CONFIG not found. Copy the template: cp go2rtc.yaml.example $CONFIG"
+  if grep -q 'ACCESS_CODE' "$CONFIG"; then
+    die "$CONFIG still has placeholder values. Edit it, or run: ./printstream discover"
+  fi
+  if ! grep -qE '^\s+\w+:\s*rtsp' "$CONFIG"; then
+    die "$CONFIG has no streams defined."
+  fi
+}
+
+# ---------------------------------------------------------------- setup
+
+cmd_setup() {
+  local arch asset url tmp
+  case "$(uname -m)" in
+    arm64)  arch="mac_arm64" ;;
+    x86_64) arch="mac_amd64" ;;
+    *)      die "Unsupported architecture: $(uname -m)" ;;
+  esac
+
+  if [ -x "$BIN" ]; then
+    ok "go2rtc already installed: $("$BIN" -version 2>&1 | head -1)"
+  else
+    asset="go2rtc_${arch}.zip"
+    url="https://github.com/AlexxIT/go2rtc/releases/download/${GO2RTC_VERSION}/${asset}"
+    info "Downloading go2rtc ${GO2RTC_VERSION} (${arch})..."
+    mkdir -p bin
+    tmp=$(mktemp -d) || die "could not create temp dir"
+    curl -fsSL "$url" -o "$tmp/$asset" || { rm -rf "$tmp"; die "download failed: $url"; }
+    unzip -oq "$tmp/$asset" -d bin || { rm -rf "$tmp"; die "unzip failed"; }
+    rm -rf "$tmp"
+    chmod +x "$BIN"
+    ok "Installed $BIN"
+  fi
+
+  # Setting api.static_dir makes go2rtc serve www/ *instead of* its embedded
+  # assets, so the player's JS has to live there too. Pinned to the same
+  # version as the binary.
+  mkdir -p www
+  local f
+  for f in video-stream.js video-rtc.js; do
+    if [ ! -f "www/$f" ]; then
+      curl -fsSL "https://raw.githubusercontent.com/AlexxIT/go2rtc/${GO2RTC_VERSION}/www/$f" -o "www/$f" \
+        || die "could not fetch www/$f"
+      ok "Fetched www/$f"
+    fi
+  done
+
+  if [ ! -f "$CONFIG" ]; then
+    cp go2rtc.yaml.example "$CONFIG"
+    warn "Created $CONFIG from the template — edit it with your printers' IPs and access codes."
+  fi
+
+  mkdir -p logs
+  info ""
+  info "Next: ${bold}./printstream start${reset}"
+}
+
+# ---------------------------------------------------------------- discover
+
+# Scan the current /24 for port 322 (Bambu RTSPS), then identify each hit by
+# trying the access codes already present in go2rtc.yaml.
+cmd_discover() {
+  local ip base found codes name code w h
+  ip=$(local_ip) || true
+  [ -n "${ip:-}" ] || die "Could not determine this machine's IP address."
+  base="${ip%.*}"
+
+  info "This machine: ${bold}${ip}${reset} (interface $(default_iface))"
+  info "Scanning ${base}.0/24 for Bambu printers on port 322..."
+
+  found=$(seq 1 254 \
+    | xargs -P 128 -I{} sh -c "nc -z -G 2 ${base}.{} 322 2>/dev/null && echo ${base}.{}" \
+    | sort -t. -k4 -n)
+
+  if [ -z "$found" ]; then
+    warn "No printers found on ${base}.0/24."
+    info ""
+    info "Check that each printer is on this same network, and that LAN Mode Liveview"
+    info "(X1 series) or LAN Only Live View (H2 series) is enabled in its settings."
+    return 1
+  fi
+
+  # name:code pairs already known from the config, so we can label what we find.
+  codes=$(grep -oE '^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*rtsps://bblp:[^@]+@' "$CONFIG" 2>/dev/null \
+          | sed -E 's/^[[:space:]]*([A-Za-z0-9_-]+):[[:space:]]*rtsps:\/\/bblp:(.*)@$/\1 \2/')
+
+  info ""
+  for host in $found; do
+    local labelled=0
+    if [ -n "$codes" ] && command -v ffprobe >/dev/null 2>&1; then
+      while read -r name code; do
+        [ -n "$name" ] || continue
+        # </dev/null keeps ffprobe from swallowing this loop's input.
+        IFS=, read -r w h < <(ffprobe -v error -rtsp_transport tcp -rw_timeout 8000000 \
+              -i "rtsps://bblp:${code}@${host}:322/streaming/live/1" \
+              -select_streams v:0 -show_entries stream=width,height \
+              -of csv=p=0 </dev/null 2>/dev/null | head -1)
+        if [ -n "${w:-}" ]; then
+          ok "${bold}${host}${reset} → ${bold}${name}${reset}  (${w}x${h}, access code ${code})"
+          labelled=1
+          break
+        fi
+      done <<< "$codes"
+    fi
+    [ "$labelled" -eq 1 ] || warn "${bold}${host}${reset} → Bambu printer, but no access code in $CONFIG matches it"
+  done
+
+  info ""
+  info "Update $CONFIG if any address changed, then: ${bold}./printstream restart${reset}"
+}
+
+# ---------------------------------------------------------------- start / stop
+
+cmd_start() {
+  require_binary
+  require_config
+
+  if is_running; then
+    warn "Already running (pid $(cat "$PIDFILE"))."
+    cmd_url
+    return 0
+  fi
+
+  # A stale process not tracked by our pidfile would hold port 1984.
+  if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+    die "Port $PORT is already in use by another process. Run: lsof -nP -iTCP:$PORT -sTCP:LISTEN"
+  fi
+
+  mkdir -p logs
+  nohup "$BIN" -config "$CONFIG" >>"$LOGFILE" 2>&1 &
+  echo $! > "$PIDFILE"
+
+  # Wait for the API to accept connections before declaring success.
+  local i
+  for i in $(seq 1 40); do
+    if curl -fsS "http://127.0.0.1:$PORT/api/streams" >/dev/null 2>&1; then
+      ok "Streaming started (pid $(cat "$PIDFILE"))."
+      info ""
+      cmd_url
+      return 0
+    fi
+    if ! is_running; then
+      rm -f "$PIDFILE"
+      info "${red}go2rtc exited immediately. Last lines of $LOGFILE:${reset}"
+      tail -15 "$LOGFILE"
+      exit 1
+    fi
+    sleep 0.25
+  done
+
+  die "go2rtc did not become ready within 10s. Check $LOGFILE"
+}
+
+cmd_stop() {
+  if ! is_running; then
+    # Clean up a stale pidfile if one is lying around.
+    rm -f "$PIDFILE"
+    info "Not running."
+    return 0
+  fi
+  local pid; pid=$(cat "$PIDFILE")
+  kill "$pid" 2>/dev/null
+
+  local i
+  for i in $(seq 1 20); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.25
+  done
+  kill -9 "$pid" 2>/dev/null
+  rm -f "$PIDFILE"
+  ok "Stopped. The printers' cameras are free for Bambu Studio / Handy again."
+}
+
+cmd_restart() { cmd_stop; cmd_start; }
+
+# ---------------------------------------------------------------- status / url
+
+cmd_url() {
+  local lan; lan=$(local_ip)
+  info "  Wall:      ${bold}http://localhost:${PORT}/wall.html${reset}"
+  [ -n "${lan:-}" ] && info "  On LAN:    ${bold}http://${lan}:${PORT}/wall.html${reset}"
+  info "  Dashboard: ${dim}http://localhost:${PORT}/${reset}"
+  info ""
+  info "  Stop with: ${bold}./printstream stop${reset}"
+}
+
+cmd_status() {
+  if ! is_running; then
+    info "${bold}Stopped.${reset}"
+    return 1
+  fi
+  ok "Running (pid $(cat "$PIDFILE"))."
+  info ""
+
+  local json
+  json=$(curl -fsS "http://127.0.0.1:$PORT/api/streams" 2>/dev/null)
+  if [ -z "$json" ]; then
+    warn "API not responding on port $PORT."
+    return 1
+  fi
+
+  local names
+  names=$(printf '%s' "$json" | python3 -c 'import json,sys; print("\n".join(sorted(json.load(sys.stdin))))' 2>/dev/null)
+  if [ -z "$names" ]; then
+    warn "No streams configured in $CONFIG."
+    return 1
+  fi
+
+  # go2rtc only dials a printer when something is watching, so an unwatched
+  # stream tells us nothing about health. Pull an actual frame instead.
+  info "${dim}Checking each printer (pulls one live frame)...${reset}"
+  local name bytes rc=0
+  while read -r name; do
+    [ -n "$name" ] || continue
+    bytes=$(curl -s --max-time 20 "http://127.0.0.1:$PORT/api/frame.jpeg?src=${name}" \
+              -o /dev/null -w '%{size_download}' 2>/dev/null)
+    if [ "${bytes:-0}" -gt 1000 ]; then
+      printf '  %s● live%s  %-10s %s(%s KB frame)%s\n' \
+        "$green" "$reset" "$name" "$dim" "$((bytes / 1024))" "$reset"
+    else
+      printf '  %s● down%s  %-10s %sno frame — is the printer on and on this network?%s\n' \
+        "$red" "$reset" "$name" "$dim" "$reset"
+      rc=1
+    fi
+  done <<< "$names"
+
+  info ""
+  cmd_url
+  return $rc
+}
+
+# ---------------------------------------------------------------- dispatch
+
+case "${1:-}" in
+  setup)    cmd_setup ;;
+  discover) cmd_discover ;;
+  start)    cmd_start ;;
+  stop)     cmd_stop ;;
+  restart)  cmd_restart ;;
+  status)   cmd_status ;;
+  url)      cmd_url ;;
+  ""|-h|--help|help)
+    sed -n '3,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    ;;
+  *) die "Unknown command: $1  (try: ./printstream help)" ;;
+esac

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printer Wall</title>
+<style>
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: #000;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+
+  #grid {
+    display: grid;
+    width: 100vw;
+    height: 100vh;
+    gap: 2px;
+    background: #111;
+  }
+
+  .tile {
+    position: relative;
+    overflow: hidden;
+    background: #000;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  /* video-stream builds its own <video> child; make both fill the tile. */
+  .tile video-stream {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  /* cover   = fill the screen, cropping the frame edges (default — a showcase
+                wall with 40% black bars looks broken).
+     contain = show the entire frame, accepting the bars.  Use ?fit=contain */
+  .tile video-stream video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: #000;
+  }
+  body.fit-contain .tile video-stream video { object-fit: contain; }
+
+  .label {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    padding: 10px 16px;
+    color: #fff;
+    font-size: clamp(13px, 1.4vw, 22px);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  /* The component's built-in status/mode overlay is debug noise on a showcase
+     screen. Show it with ?debug */
+  .tile video-stream .info { display: none; }
+  body.debug .tile video-stream .info { display: flex; }
+
+  #message {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #888;
+    font-size: 18px;
+    text-align: center;
+    padding: 2rem;
+    line-height: 1.6;
+  }
+
+  body.idle { cursor: none; }
+</style>
+</head>
+<body>
+
+<div id="grid"></div>
+
+<script type="module" src="./video-stream.js"></script>
+<script type="module">
+  const params = new URLSearchParams(location.search);
+  const grid = document.getElementById('grid');
+
+  if (params.has('debug')) document.body.classList.add('debug');
+  if (params.get('fit') === 'contain') document.body.classList.add('fit-contain');
+
+  function fail(html) {
+    const div = document.createElement('div');
+    div.id = 'message';
+    div.innerHTML = html;
+    document.body.appendChild(div);
+  }
+
+  // Stream list comes from go2rtc itself, so adding a printer means editing
+  // only go2rtc.yaml. ?src=a&src=b overrides both the set and the order.
+  async function streamNames() {
+    const explicit = params.getAll('src');
+    if (explicit.length) return explicit;
+
+    const res = await fetch('api/streams');
+    if (!res.ok) throw new Error(`go2rtc returned ${res.status}`);
+    return Object.keys(await res.json()).sort();
+  }
+
+  // Fill the screen sensibly whatever the printer count is.
+  function layout(n) {
+    const cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+    const rows = Math.ceil(n / cols);
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+  }
+
+  function prettify(name) {
+    return name.replace(/[_-]+/g, ' ').toUpperCase();
+  }
+
+  function addTile(name) {
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+
+    const player = document.createElement('video-stream');
+    // Properties must be set before the element enters the DOM — that's what
+    // triggers its connect. background=true keeps the stream alive when the
+    // tab is not focused, which is the whole point of a wall display.
+    player.background = true;
+    // H.264 passthrough: no server-side transcoding, so CPU stays near idle.
+    player.mode = params.get('mode') || 'webrtc,mse';
+    player.src = new URL(`api/ws?src=${encodeURIComponent(name)}`, location.href);
+
+    const label = document.createElement('div');
+    label.className = 'label';
+    label.textContent = prettify(name);
+
+    tile.append(player, label);
+    grid.append(tile);
+    return player;
+  }
+
+  // The component reconnects on its own. This only catches the case where a
+  // stream is silently stalled — a printer rebooting, or go2rtc losing its
+  // single allowed camera connection — which a component-level reconnect
+  // won't always notice. Deliberately slow to avoid fighting that logic.
+  function watchForStalls(players) {
+    const STALL_MS = 45000;
+    const last = new Map();
+
+    setInterval(() => {
+      for (const player of players) {
+        const video = player.querySelector('video');
+        if (!video) continue;
+
+        const prev = last.get(player);
+        const now = Date.now();
+
+        if (!prev || video.currentTime !== prev.time) {
+          last.set(player, { time: video.currentTime, at: now });
+        } else if (now - prev.at > STALL_MS) {
+          console.warn('stalled, reconnecting:', player.src);
+          last.set(player, { time: video.currentTime, at: now });
+          player.src = player.src; // re-triggers the component's connect
+        }
+      }
+    }, 15000);
+  }
+
+  try {
+    const names = await streamNames();
+
+    if (!names.length) {
+      fail('No streams configured.<br>Add your printers to <code>go2rtc.yaml</code>, then <code>./printstream restart</code>.');
+    } else {
+      layout(names.length);
+      watchForStalls(names.map(addTile));
+    }
+  } catch (err) {
+    fail(`Could not reach go2rtc.<br>${err.message}<br><br>Is it running? <code>./printstream status</code>`);
+  }
+
+  // Showcase conveniences: f or double-click toggles fullscreen, and the
+  // cursor hides once the screen is left alone.
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+  addEventListener('keydown', e => { if (e.key === 'f') toggleFullscreen(); });
+  addEventListener('dblclick', toggleFullscreen);
+
+  let idleTimer;
+  function resetIdle() {
+    document.body.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => document.body.classList.add('idle'), 3000);
+  }
+  addEventListener('mousemove', resetIdle);
+  resetIdle();
+</script>
+
+</body>
+</html>

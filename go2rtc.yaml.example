@@ -1,0 +1,28 @@
+# Copy to go2rtc.yaml and fill in your printers.
+#
+#   cp go2rtc.yaml.example go2rtc.yaml
+#
+# Find printers with:  ./printstream discover
+#
+# Every Bambu printer that speaks RTSPS (X1 / X1C / X1E / X2D / P2S / H2C / H2D / H2S)
+# uses this URL shape, with "bblp" as the username and the printer's 8-character
+# access code as the password:
+#
+#   rtsps://bblp:<ACCESS_CODE>@<IP>:322/streaming/live/1
+#
+# If you get 401 Unauthorized, try the printer's serial number as the password
+# instead — firmware differs on which one it accepts.
+#
+# A1 / A1 mini / P1P / P1S do NOT support RTSPS. They use a slower proprietary
+# protocol on port 6000 (~1 frame every 1-2s) and are not covered by this config.
+
+api:
+  listen: ":1984"
+  static_dir: "www"
+
+streams:
+  x1c: rtsps://bblp:ACCESS_CODE@192.168.1.100:322/streaming/live/1
+  h2c: rtsps://bblp:ACCESS_CODE@192.168.1.101:322/streaming/live/1
+
+log:
+  level: info

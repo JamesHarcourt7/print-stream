@@ -1,0 +1,11 @@
+# Contains printer access codes — never commit
+go2rtc.yaml
+
+bin/
+logs/
+
+# Vendored from go2rtc by `./printstream setup`, version-pinned to the binary
+www/video-stream.js
+www/video-rtc.js
+.printstream.pid
+.DS_Store

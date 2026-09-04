@@ -34,6 +34,27 @@ cp go2rtc.yaml.example go2rtc.yaml
 
 Then open the URL it prints. Press `f` or double-click for fullscreen.
 
+### Windows
+
+Everything above works the same on Windows via `printstream.ps1` — no install required beyond
+what Windows already ships with (PowerShell 5.1+; PowerShell 7 if you have it will be used
+automatically and is slightly faster for `discover`).
+
+```powershell
+.\printstream.ps1 setup
+copy go2rtc.yaml.example go2rtc.yaml
+# edit go2rtc.yaml with your printers' IPs and access codes
+.\printstream.ps1 start
+```
+
+A `printstream.cmd` wrapper is included too, so `.\printstream start` (no `.ps1`) also works from
+`cmd.exe` or PowerShell.
+
+`discover`'s printer-identification step (matching a found IP to a name via `ffprobe`) is skipped
+on Windows unless `ffprobe`/`ffmpeg` is already on your `PATH` — the scan itself still finds every
+printer's IP, just without a name attached. Install ffmpeg (e.g. `winget install ffmpeg`) if you
+want identification.
+
 ## Commands
 
 | Command | What it does |
@@ -44,6 +65,9 @@ Then open the URL it prints. Press `f` or double-click for fullscreen.
 | `./printstream stop` | Stop streaming — **use this overnight** |
 | `./printstream restart` | After editing `go2rtc.yaml` |
 | `./printstream status` | Pulls a live frame from each printer to prove it's really working |
+
+On Windows, run the same commands as `.\printstream.ps1 <command>` (or `.\printstream <command>`
+via the `.cmd` wrapper).
 
 ## Configuration
 
@@ -123,7 +147,7 @@ printer and will tell you which one is down. Then `./printstream discover` in ca
 only one camera connection at a time and go2rtc is holding it. `./printstream stop` gives it back.
 
 **`Port 1984 is already in use`.** Something else is on that port, or a previous go2rtc is orphaned:
-`lsof -nP -iTCP:1984 -sTCP:LISTEN`.
+`lsof -nP -iTCP:1984 -sTCP:LISTEN` (mac/Linux) or `Get-NetTCPConnection -LocalPort 1984 -State Listen` (Windows).
 
 **Nothing loads at all.** Check `logs/go2rtc.log`.
 
@@ -133,10 +157,12 @@ Ethernet if you can.
 ## Layout of this repo
 
 ```
-printstream          the control script
+printstream          the control script (mac/Linux)
+printstream.ps1      the control script (Windows)
+printstream.cmd      lets Windows users run `.\printstream <command>` without typing .ps1
 go2rtc.yaml          your printers (gitignored — contains access codes)
 go2rtc.yaml.example  template
 www/wall.html        the wall page
-bin/go2rtc           downloaded by setup (gitignored)
+bin/go2rtc           downloaded by setup (gitignored) — go2rtc.exe on Windows
 logs/go2rtc.log      runtime log (gitignored)
 ```

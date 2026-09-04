@@ -178,13 +178,13 @@
     const names = await streamNames();
 
     if (!names.length) {
-      fail('No streams configured.<br>Add your printers to <code>go2rtc.yaml</code>, then <code>./printstream restart</code>.');
+      fail('No streams configured.<br>Add your printers to <code>go2rtc.yaml</code>, then restart printstream.');
     } else {
       layout(names.length);
       watchForStalls(names.map(addTile));
     }
   } catch (err) {
-    fail(`Could not reach go2rtc.<br>${err.message}<br><br>Is it running? <code>./printstream status</code>`);
+    fail(`Could not reach go2rtc.<br>${err.message}<br><br>Is it running? Check printstream's status.`);
   }
 
   // Showcase conveniences: f or double-click toggles fullscreen, and the

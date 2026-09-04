@@ -1,0 +1,10 @@
+# Keep the Bash script's shebang intact on a Windows checkout — Git for
+# Windows' default core.autocrlf=true would otherwise rewrite it to CRLF,
+# breaking `#!/usr/bin/env bash` under WSL/Git Bash with a "bad interpreter"
+# or "$'\r': command not found" error.
+printstream text eol=lf
+*.sh text eol=lf
+
+# Windows-native scripts keep native line endings.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf

@@ -16,9 +16,23 @@
 # A1 / A1 mini / P1P / P1S do NOT support RTSPS. They use a slower proprietary
 # protocol on port 6000 (~1 frame every 1-2s) and are not covered by this config.
 
+# listen: "127.0.0.1:1984" restricts the wall page, API, and WebRTC signaling to
+# this machine only — nobody else on the LAN/Wi-Fi can reach it, even if they
+# know the port. This is the safer default, especially on a network you don't
+# control (hotel/office/coworking Wi-Fi, a phone hotspot, etc).
+#
+# To let other devices on your LAN watch the wall too (e.g. a TV, another
+# laptop), change both of the lines below from "127.0.0.1:..." to ":..." —
+# but only do this on a network you trust, since it opens both ports to
+# anyone on that network.
 api:
-  listen: ":1984"
+  listen: "127.0.0.1:1984"
   static_dir: "www"
+
+# go2rtc also re-serves each stream over plain RTSP (e.g. for VLC) on this
+# port by default. Restricted to localhost for the same reason as api.listen.
+rtsp:
+  listen: "127.0.0.1:8554"
 
 streams:
   x1c: rtsps://bblp:ACCESS_CODE@192.168.1.100:322/streaming/live/1

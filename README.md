@@ -84,6 +84,17 @@ The layout follows the printer count automatically: 1 fullscreen, 2 side by side
 
 `go2rtc.yaml` is gitignored because it contains access codes.
 
+### Who can see the wall
+
+By default (`api.listen`/`rtsp.listen` set to `127.0.0.1:...` in `go2rtc.yaml.example`), only the
+machine running `printstream` can view the wall — nobody else on the same LAN/Wi-Fi/hotspot can
+reach it, even if they know the port. This matters if you're running this on a network you don't
+fully control (office/hotel Wi-Fi, a phone hotspot).
+
+To let other devices on your LAN watch too (e.g. casting to a TV from another machine), change
+both `127.0.0.1:1984` and `127.0.0.1:8554` in `go2rtc.yaml` to `:1984`/`:8554` — only do this on a
+network you trust.
+
 ### Wall page options
 
 | URL | Effect |

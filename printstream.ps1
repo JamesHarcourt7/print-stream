@@ -1,5 +1,5 @@
 #
-# printstream.ps1 — Windows port of ./printstream, one-button start/stop for
+# printstream.ps1 - Windows port of ./printstream, one-button start/stop for
 # the Bambu printer camera wall.
 #
 #   .\printstream.ps1 setup      one-time: download the go2rtc binary into .\bin
@@ -32,22 +32,22 @@ $Port      = 1984
 
 function Info($msg) { Write-Host $msg }
 function Ok($msg) {
-  Write-Host -NoNewline "✓ " -ForegroundColor Green
+  Write-Host -NoNewline "[OK] " -ForegroundColor Green
   Write-Host $msg
 }
 function WarnMsg($msg) {
-  Write-Host -NoNewline "! " -ForegroundColor Yellow
+  Write-Host -NoNewline "[!] " -ForegroundColor Yellow
   Write-Host $msg
 }
 function Die($msg) {
-  Write-Host -NoNewline "✗ " -ForegroundColor Red
+  Write-Host -NoNewline "[X] " -ForegroundColor Red
   Write-Host $msg
   exit 1
 }
 
 # ---------------------------------------------------------------- helpers
 
-# The default-route interface and this machine's IPv4 address on it —
+# The default-route interface and this machine's IPv4 address on it -
 # equivalent to `route -n get default` + `ipconfig getifaddr` on mac.
 function Get-DefaultRoute {
   try {
@@ -159,7 +159,7 @@ function Invoke-Setup {
 
   if (-not (Test-Path $Config)) {
     Copy-Item $ConfigExample $Config
-    WarnMsg "Created $Config from the template — edit it with your printers' IPs and access codes."
+    WarnMsg "Created $Config from the template - edit it with your printers' IPs and access codes."
   }
 
   New-Item -ItemType Directory -Force -Path "logs" | Out-Null
@@ -170,7 +170,7 @@ function Invoke-Setup {
 # ---------------------------------------------------------------- discover
 
 # Scan the current /24 for port 322 (Bambu RTSPS) using a runspace pool for
-# concurrency — equivalent to `xargs -P 128 nc -z` on mac, but works on
+# concurrency - equivalent to `xargs -P 128 nc -z` on mac, but works on
 # Windows PowerShell 5.1 without needing ForEach-Object -Parallel (PS7+).
 function Find-Port322Hosts {
   param([string]$Base)
@@ -380,12 +380,12 @@ function Invoke-Status {
 
     if ($bytes -gt 1000) {
       Write-Host -NoNewline "  "
-      Write-Host -NoNewline "●" -ForegroundColor Green
+      Write-Host -NoNewline "*" -ForegroundColor Green
       Write-Host (" live  {0,-10} ({1} KB frame)" -f $name, [int]($bytes / 1024))
     } else {
       Write-Host -NoNewline "  "
-      Write-Host -NoNewline "●" -ForegroundColor Red
-      Write-Host (" down  {0,-10} no frame — is the printer on and on this network?" -f $name)
+      Write-Host -NoNewline "*" -ForegroundColor Red
+      Write-Host (" down  {0,-10} no frame - is the printer on and on this network?" -f $name)
       $rc = 1
     }
   }
@@ -398,7 +398,7 @@ function Invoke-Status {
 # ---------------------------------------------------------------- help
 
 function Show-Help {
-  Info "printstream.ps1 — one-button start/stop for the Bambu printer camera wall."
+  Info "printstream.ps1 - one-button start/stop for the Bambu printer camera wall."
   Info ""
   Info "  .\printstream.ps1 setup      one-time: download the go2rtc binary into .\bin"
   Info "  .\printstream.ps1 discover   find Bambu printers on the current subnet"
